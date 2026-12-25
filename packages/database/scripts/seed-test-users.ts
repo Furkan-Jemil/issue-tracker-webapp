@@ -1,94 +1,84 @@
 /**
- * Seed test users (3 testers + 4 regular users + 1 admin)
+ * Idempotently seed local development/test users (3 testers + 4 regular users + 1 admin).
+ *
+ * Required environment variables:
+ *   - SEED_TEST_PASSWORD (min 8 chars; used only when creating missing test accounts)
+ *
+ * Safety rules:
+ *   - Refuses to run when NODE_ENV=production.
+ *   - Never prints password values to stdout.
+ *   - Never overwrites existing users' passwords or roles.
  */
 import "dotenv/config";
 import type { Role } from "@prisma/client";
 import { applyDatabaseUrlNormalization } from "../database-url";
+import {
+  assertNotProduction,
+  ensureSeedUser,
+  requireEnv,
+  validatePasswordStrength,
+  type SeedPrismaClient,
+} from "./seed-lib";
 
-async function main() {
-  applyDatabaseUrlNormalization();
+export const TEST_USER_DEFINITIONS: Array<{
+  email: string;
+  name: string;
+  role: Role;
+}> = [
+  { email: "tester1@ethiotelecom.test", name: "Tester One", role: "TESTER" },
+  { email: "tester2@ethiotelecom.test", name: "Tester Two", role: "TESTER" },
+  { email: "tester3@ethiotelecom.test", name: "Tester Three", role: "TESTER" },
+  { email: "user1@ethiotelecom.test", name: "User One", role: "USER" },
+  { email: "user2@ethiotelecom.test", name: "User Two", role: "USER" },
+  { email: "user3@ethiotelecom.test", name: "User Three", role: "USER" },
+  { email: "user4@ethiotelecom.test", name: "User Four", role: "USER" },
+  { email: "admin@ethiotelecom.test", name: "Administrator", role: "ADMIN" },
+];
 
-  const { default: prisma } = await import("../index");
-  const { auth } = await import("../../../apps/web/src/lib/auth");
+export async function runSeedTestUsers(
+  prisma: SeedPrismaClient,
+  env: Record<string, string | undefined> = process.env,
+) {
+  assertNotProduction(env);
 
-  const testUsers: Array<{ email: string; name: string; role: Role; password: string }> = [
-    // Testers (3)
-    { email: "tester1@ethiotelecom.test", name: "Tester One", role: "TESTER", password: "Tester@2026" },
-    { email: "tester2@ethiotelecom.test", name: "Tester Two", role: "TESTER", password: "Tester@2026" },
-    { email: "tester3@ethiotelecom.test", name: "Tester Three", role: "TESTER", password: "Tester@2026" },
-    // Regular Users (4)
-    { email: "user1@ethiotelecom.test", name: "User One", role: "USER", password: "User@2026" },
-    { email: "user2@ethiotelecom.test", name: "User Two", role: "USER", password: "User@2026" },
-    { email: "user3@ethiotelecom.test", name: "User Three", role: "USER", password: "User@2026" },
-    { email: "user4@ethiotelecom.test", name: "User Four", role: "USER", password: "User@2026" },
-    // Admin (1)
-    { email: "admin@ethiotelecom.test", name: "Administrator", role: "ADMIN", password: "Admin@2026" },
-  ];
+  const testPassword = requireEnv("SEED_TEST_PASSWORD", env);
+  validatePasswordStrength(testPassword, "SEED_TEST_PASSWORD");
 
-  console.log("Creating test users...\n");
+  console.log("Ensuring test users exist (non-destructive)...\n");
 
-  for (const userData of testUsers) {
-    try {
-      const existing = await prisma.user.findUnique({
-        where: { email: userData.email },
-      });
-
-      if (existing) {
-        console.log(`✓ ${userData.email} (already exists)`);
-        continue;
-      }
-
-      const res = await auth.api.signUpEmail({
-        body: {
-          name: userData.name,
-          email: userData.email,
-          password: userData.password,
-        },
-      });
-
-      const userId =
-        res && typeof res === "object" && "user" in res && res.user
-          ? (res.user as { id: string }).id
-          : null;
-
-      if (!userId) {
-        console.error(`✗ Failed to create ${userData.email}`);
-        continue;
-      }
-
-      await prisma.user.update({
-        where: { id: userId },
-        data: { role: userData.role },
-      });
-
-      console.log(`✓ ${userData.email} (${userData.role})`);
-    } catch (err) {
-      console.error(`✗ Error creating ${userData.email}:`, err);
-    }
+  const results = [];
+  for (const userData of TEST_USER_DEFINITIONS) {
+    const result = await ensureSeedUser(prisma, {
+      email: userData.email,
+      name: userData.name,
+      password: testPassword,
+      role: userData.role,
+    });
+    results.push(result);
+    console.log(
+      result.created
+        ? `✓ Created ${result.email} (${result.role})`
+        : `✓ Preserved existing ${result.email} (${result.role})`,
+    );
   }
 
-  await prisma.$disconnect();
-
-  console.log("\n=== TEST USER CREDENTIALS ===\n");
-  console.log("TESTERS (3):");
-  testUsers.slice(0, 3).forEach((u) => {
-    if (u.role === "TESTER") console.log(`  ${u.email} | Password: ${u.password}`);
-  });
-
-  console.log("\nREGULAR USERS (4):");
-  testUsers.slice(3, 7).forEach((u) => {
-    if (u.role === "USER") console.log(`  ${u.email} | Password: ${u.password}`);
-  });
-
-  console.log("\nADMIN (1):");
-  testUsers.slice(7).forEach((u) => {
-    if (u.role === "ADMIN") console.log(`  ${u.email} | Password: ${u.password}`);
-  });
-
-  console.log("\nAll users created. Log in at http://localhost:3003");
+  return results;
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+async function main() {
+  assertNotProduction(process.env);
+  applyDatabaseUrlNormalization();
+  const { default: prisma } = await import("../index");
+  try {
+    await runSeedTestUsers(prisma as unknown as SeedPrismaClient, process.env);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}

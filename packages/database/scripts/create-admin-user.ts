@@ -1,90 +1,67 @@
 /**
- * Create an admin user via Better Auth (correct password hash) or promote existing user to ADMIN.
+ * Safely create an initial ADMIN user from environment variables.
  *
- *   ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='your-secure-password' ADMIN_NAME="Your Name" npx tsx scripts/create-admin-user.ts
+ * Usage:
+ *   ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='your-secure-password' ADMIN_NAME="Your Name" npm run seed:admin --workspace=@workspace/database
  *
- * Or: npm run create-admin
- * (set the env vars in your shell first)
+ * Safety rules:
+ *   - Refuses to run when NODE_ENV=production.
+ *   - Never overwrites an existing user's password or role.
+ *   - Never prints password values.
  */
 import "dotenv/config";
-import bcrypt from "bcryptjs";
 import { applyDatabaseUrlNormalization } from "../database-url";
+import {
+  assertNotProduction,
+  ensureSeedUser,
+  requireEnv,
+  validatePasswordStrength,
+  type SeedPrismaClient,
+} from "./seed-lib";
 
-async function main() {
-  const EMAIL = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  const PASSWORD = process.env.ADMIN_PASSWORD;
-  const DISPLAY_NAME = process.env.ADMIN_NAME?.trim() || "Admin";
+export async function runCreateAdminUser(
+  prisma: SeedPrismaClient,
+  env: Record<string, string | undefined> = process.env,
+) {
+  assertNotProduction(env);
 
-  if (!EMAIL || !PASSWORD) {
-    throw new Error(
-      "Set ADMIN_EMAIL and ADMIN_PASSWORD in the environment before running this script.",
+  const email = requireEnv("ADMIN_EMAIL", env).toLowerCase();
+  const password = requireEnv("ADMIN_PASSWORD", env);
+  validatePasswordStrength(password, "ADMIN_PASSWORD");
+  const displayName = env.ADMIN_NAME?.trim() || "Admin";
+
+  const result = await ensureSeedUser(prisma, {
+    email,
+    name: displayName,
+    password,
+    role: "ADMIN",
+  });
+
+  if (!result.created) {
+    console.log(
+      `User already exists (${result.email}, role=${result.role}). Existing password and role were preserved unchanged.`,
     );
+    return result;
   }
 
-  applyDatabaseUrlNormalization();
-
-  const { default: prisma } = await import("../index");
-  const passwordHash = await bcrypt.hash(PASSWORD, 10);
-
-  const existing = await prisma.user.findUnique({
-    where: { email: EMAIL },
-  });
-
-  if (existing) {
-    await prisma.user.update({
-      where: { id: existing.id },
-      data: { role: "ADMIN", password: passwordHash },
-    });
-    const existingAccount = await prisma.account.findFirst({
-      where: { userId: existing.id, providerId: { in: ["credential", "email"] } },
-    });
-    if (existingAccount) {
-      await prisma.account.update({
-        where: { id: existingAccount.id },
-        data: { password: passwordHash, providerId: existingAccount.providerId || "credential", accountId: existingAccount.accountId || existing.id },
-      });
-    } else {
-      await prisma.account.create({
-        data: {
-          userId: existing.id,
-          accountId: existing.id,
-          providerId: "credential",
-          password: passwordHash,
-        },
-      });
-    }
-    console.log(`User already exists: ${EMAIL}`);
-    console.log("Role updated to ADMIN. Sign in with your existing password.");
-    await prisma.$disconnect();
-    return;
-  }
-
-  const user = await prisma.user.create({
-    data: {
-      name: DISPLAY_NAME,
-      email: EMAIL,
-      password: passwordHash,
-      role: "ADMIN",
-    },
-  });
-
-  await prisma.account.create({
-    data: {
-      userId: user.id,
-      accountId: user.id,
-      providerId: "credential",
-      password: passwordHash,
-    },
-  });
-
-  console.log("Admin user created successfully.");
-  console.log(`  Email: ${EMAIL}`);
-  console.log(`  Role:  ADMIN`);
-
-  await prisma.$disconnect();
+  console.log(`Admin user created successfully (${result.email}, role=${result.role}).`);
+  return result;
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+async function main() {
+  assertNotProduction(process.env);
+  applyDatabaseUrlNormalization();
+  const { default: prisma } = await import("../index");
+  try {
+    await runCreateAdminUser(prisma as unknown as SeedPrismaClient, process.env);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
