@@ -7,6 +7,7 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { buildCorsOptions } from './common/cors/cors.config';
+import { validateApiEnv } from './common/env';
 
 /**
  * Local / Node entrypoint. Boots NestJS (Express) on `PORT || 4000` — a drop-in
@@ -27,10 +28,14 @@ import { buildCorsOptions } from './common/cors/cors.config';
 const RAW_BODY_LIMIT = '160mb';
 
 async function bootstrap(): Promise<void> {
+  const env = validateApiEnv();
+
   const app = await NestFactory.create(AppModule, {
     logger: ['error', 'warn', 'log'],
     bodyParser: false,
   });
+
+  app.enableShutdownHooks();
 
   app.enableCors(buildCorsOptions());
 
@@ -57,8 +62,8 @@ async function bootstrap(): Promise<void> {
   app.useGlobalInterceptors(new LoggingInterceptor());
   app.useGlobalFilters(new AllExceptionsFilter(), new PrismaExceptionFilter());
 
-  const port = Number(process.env.PORT || 4000);
-  const host = process.env.HOST || '0.0.0.0';
+  const port = env.PORT;
+  const host = env.HOST;
 
   await app.listen(port, host);
   // eslint-disable-next-line no-console

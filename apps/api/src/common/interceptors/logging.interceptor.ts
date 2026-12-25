@@ -20,17 +20,17 @@ export class LoggingInterceptor implements NestInterceptor {
     const res = context.switchToHttp().getResponse<Response>();
 
     const method = req.method;
-    const url = `${req.protocol}://${req.get('host') ?? ''}${req.originalUrl}`;
+    const pathname = (req.originalUrl || req.url || '').split('?')[0];
     const start = Date.now();
 
     // eslint-disable-next-line no-console
-    console.log(`${method} ${url}`);
+    console.log(`${method} ${pathname}`);
 
     return next.handle().pipe(
       tap(() => {
         const ms = Date.now() - start;
         // eslint-disable-next-line no-console
-        console.log(`${method} ${url} -> ${res.statusCode} ${ms}ms`);
+        console.log(`${method} ${pathname} -> ${res.statusCode} ${ms}ms`);
       }),
     );
   }

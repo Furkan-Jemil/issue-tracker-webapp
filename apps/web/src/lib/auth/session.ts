@@ -3,6 +3,7 @@ import { cache } from "react";
 import prisma from "@/lib/prisma";
 import type { Role } from "@prisma/client";
 import { SignJWT, jwtVerify } from "jose";
+import { getWebAuthSecret } from "@/lib/env";
 
 export type AppUser = {
   id: string;
@@ -16,11 +17,7 @@ export type AppSession = {
 };
 
 function getSecret(): Uint8Array {
-  const raw =
-    process.env.BETTER_AUTH_SECRET ||
-    process.env.AUTH_SECRET ||
-    "production-secret-change-in-env";
-  return new TextEncoder().encode(raw);
+  return new TextEncoder().encode(getWebAuthSecret());
 }
 
 export async function createSessionJWT(
@@ -37,8 +34,8 @@ export async function createSessionJWT(
 
 /**
  * Reads the session token from cookies and verifies it.
- * Tries instant in-memory JWT verification first for blazing fast UX (zero DB blocking),
- * with a fallback to database lookup for legacy/raw session tokens.
+ * Tries instant in-memory JWT verification first for 3-segment JWT tokens,
+ * with a fallback to database lookup for raw session tokens.
  * Wrapped in `cache()` so layout + page in the same RSC request only call this once.
  */
 export const getAppSession = cache(async (reqHeaders?: Headers): Promise<AppSession | null> => {
@@ -66,23 +63,28 @@ export const getAppSession = cache(async (reqHeaders?: Headers): Promise<AppSess
 
   if (!token) return null;
 
-  // 1. Fast path: try verifying as a signed JWT session (instant UX, 0ms latency)
-  try {
-    const { payload } = await jwtVerify(token, getSecret(), {
-      algorithms: ["HS256"],
-    });
-    if (payload && payload.id && payload.email) {
-      return {
-        user: {
-          id: String(payload.id),
-          name: String(payload.name || payload.email),
-          email: String(payload.email),
-          role: (payload.role as Role) || "USER",
-        },
-      };
+  // 1. Fast path: verify signed HS256 JWT tokens.
+  // Resolve the secret OUTSIDE the JOSE catch block so missing/empty secret
+  // configuration fails closed loudly instead of silently falling back.
+  if (token.split(".").length === 3) {
+    const secret = getSecret();
+    try {
+      const { payload } = await jwtVerify(token, secret, {
+        algorithms: ["HS256"],
+      });
+      if (payload && payload.id && payload.email) {
+        return {
+          user: {
+            id: String(payload.id),
+            name: String(payload.name || payload.email),
+            email: String(payload.email),
+            role: (payload.role as Role) || "USER",
+          },
+        };
+      }
+    } catch {
+      // Invalid or expired JWT — fall through to DB lookup below.
     }
-  } catch {
-    // Not a JWT or expired, fallback to DB lookup below
   }
 
   // 2. Fallback: query database directly for raw UUID tokens
@@ -110,7 +112,8 @@ export const getAppSession = cache(async (reqHeaders?: Headers): Promise<AppSess
       },
     };
   } catch (error) {
-    console.error("Error reading session from DB:", error);
+    const errorType = error instanceof Error ? error.name : "UnknownError";
+    console.error("Error reading session from DB:", errorType);
     return null;
   }
 });

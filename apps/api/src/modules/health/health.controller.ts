@@ -58,18 +58,19 @@ export class HealthController {
     }
   }
 
-  // GET /api/db-check — connectivity probe. Mirrors app.ts inline handler,
-  // including its `rateLimitMiddleware('db-check', 60, 60_000)` (now @RateLimit).
+  // GET /api/db-check — connectivity probe. Uses a lightweight query instead of
+  // $connect()/$disconnect() so individual probes never tear down the shared
+  // singleton Prisma pool used by live requests.
   @Get('api/db-check')
   @RateLimit('db-check', 60, 60_000)
   async dbCheck(@Res({ passthrough: true }) res: Response) {
     try {
-      await this.prisma.client.$connect();
-      await this.prisma.client.$disconnect();
+      await this.prisma.client.$queryRaw`SELECT 1`;
       return { db: 'ok' };
     } catch (err) {
+      console.error('Database connectivity check failed', err);
       res.status(500);
-      return { db: 'error', message: String(err) };
+      return { db: 'error', message: 'Database connectivity check failed' };
     }
   }
 }

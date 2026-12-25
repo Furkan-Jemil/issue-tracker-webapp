@@ -47,7 +47,8 @@ export class SessionGuard implements CanActivate {
       (req as any).user = session?.user ?? undefined;
     } catch (err) {
       // Match sessionMiddleware: swallow errors, continue unauthenticated.
-      console.warn('session guard error', err);
+      const errorType = err instanceof Error ? err.name : 'UnknownError';
+      console.warn('session guard error:', errorType);
     }
 
     return true;

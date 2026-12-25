@@ -69,7 +69,8 @@ export async function authHandler(req: Request): Promise<Response> {
             const ctx = await (auth as any).$context;
             passwordOk = await ctx.password.verify({ password, hash: storedPassword });
           } catch (err) {
-            console.warn('scrypt password verify failed:', err);
+            const errorType = err instanceof Error ? err.name : 'UnknownError';
+            console.warn('scrypt password verify failed:', errorType);
             passwordOk = false;
           }
         }
@@ -234,7 +235,7 @@ export async function authHandler(req: Request): Promise<Response> {
 
     const handler = 'handler' in auth ? (auth as any).handler : (auth as any);
 
-    console.log('authHandler incoming', method, url);
+    console.log('authHandler incoming', method, parsed.pathname);
     const rawReq = req;
     const forwardedHeaders = new Headers();
     try {
@@ -246,13 +247,11 @@ export async function authHandler(req: Request): Promise<Response> {
     }
     const hasBody = method !== 'GET' && method !== 'HEAD';
     const bodyText = hasBody ? await rawReq.text() : undefined;
-    console.log('authHandler forwarding cookie:', forwardedHeaders.get('cookie'));
     const originalFetchReq = new Request(url, {
       method,
       headers: forwardedHeaders,
       body: bodyText,
     });
-    console.log('authHandler forwarding original URL', url);
     let res = await handler(originalFetchReq as any);
 
     // If original returned 404, retry with stripped prefix.
@@ -263,20 +262,15 @@ export async function authHandler(req: Request): Promise<Response> {
         path = path.slice(prefix.length) || '/';
       }
       const forwardedUrl = `${parsed.protocol}//${parsed.host}${path}${parsed.search}`;
-      console.log('authHandler retrying with stripped prefix ->', forwardedUrl);
-      const forwardedHeaders2 = forwardedHeaders;
+      console.log('authHandler retrying with stripped prefix ->', path);
       const fetchReq2 = new Request(forwardedUrl, {
         method,
-        headers: forwardedHeaders2,
+        headers: forwardedHeaders,
         body: bodyText,
       });
-      console.log(
-        'authHandler forwarding stripped URL with cookie:',
-        forwardedHeaders2.get('cookie'),
-      );
       res = await handler(fetchReq2 as any);
     }
-    console.log('authHandler got response', res && res.status);
+    console.log('authHandler got response', method, parsed.pathname, res && res.status);
 
     if (res instanceof Response) {
       return res;
@@ -290,11 +284,19 @@ export async function authHandler(req: Request): Promise<Response> {
 
     return new Response(String(res));
   } catch (err: any) {
-    console.error('authHandler error:', err?.message ?? err, err?.stack ?? '');
-    const body = { error: String(err?.message ?? err) };
-    return new Response(JSON.stringify(body), {
+    const errorType = err instanceof Error ? err.name : 'UnknownError';
+    console.error('authHandler error:', methodSafe(req), errorType);
+    return new Response(JSON.stringify({ error: 'Authentication request failed' }), {
       status: 500,
       headers: { 'content-type': 'application/json' },
     });
+  }
+}
+
+function methodSafe(req: Request): string {
+  try {
+    return `${req.method} ${new URL(req.url).pathname}`;
+  } catch {
+    return req.method || 'UNKNOWN';
   }
 }

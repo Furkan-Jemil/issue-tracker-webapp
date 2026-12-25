@@ -3,6 +3,7 @@ import {
   ExecutionContext,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -22,15 +23,16 @@ import {
 @Injectable()
 export class PoliciesGuard implements CanActivate {
   constructor(
-    private readonly reflector: Reflector,
+    @Inject(Reflector) private readonly reflector: Reflector,
+    @Inject(CaslAbilityFactory)
     private readonly caslAbilityFactory: CaslAbilityFactory,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const policyHandlers =
-      this.reflector.get<PolicyHandlerCallback[]>(
+      this.reflector.getAllAndOverride<PolicyHandlerCallback[] | undefined>(
         CHECK_POLICIES_KEY,
-        context.getHandler(),
+        [context.getHandler(), context.getClass()],
       ) || [];
 
     if (policyHandlers.length === 0) {

@@ -13,7 +13,8 @@ export async function sessionMiddleware(c: Context, next: () => Promise<void>) {
       ;(c as any).session = session
     }
   } catch (err) {
-    console.warn('session middleware error', err)
+    const errorType = err instanceof Error ? err.name : 'UnknownError'
+    console.warn('session middleware error:', errorType)
   }
   await next()
 }

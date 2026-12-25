@@ -27,7 +27,8 @@ export async function getServerSession(headers: Headers): Promise<ServerSession 
       }
     }
   } catch (err) {
-    console.warn('Better Auth session lookup failed:', err)
+    const errorType = err instanceof Error ? err.name : 'UnknownError'
+    console.warn('Better Auth session lookup failed:', errorType)
   }
 
   // 2. Try Bearer token (used by mobile app)
