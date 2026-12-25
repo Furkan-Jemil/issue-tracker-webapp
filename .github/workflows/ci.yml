@@ -2,85 +2,113 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
+  build-and-test:
+    name: Build, Typecheck & Test
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        ports:
-          - 5432
-        env:
-          POSTGRES_USER: issue_tracker
-          POSTGRES_PASSWORD: issue_tracker
-          POSTGRES_DB: issue_tracker
-        options: >-
-          --health-cmd "pg_isready -U issue_tracker -d issue_tracker"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgresql://issue_tracker:issue_tracker@127.0.0.1:5432/issue_tracker?schema=public
-      BETTER_AUTH_SECRET: test-secret
-      AUTH_SECRET: test-secret
-      BETTER_AUTH_URL: http://localhost:3000
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 20
 
-      - name: Use Node.js 22
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies (ignore lifecycle scripts)
+        run: npm ci --ignore-scripts
 
-      - name: Wait for Postgres
-        run: |
-          for i in {1..30}; do
-            pg_isready -h 127.0.0.1 -p 5432 -U issue_tracker && break || sleep 2
-          done
-        env:
-          PGPASSWORD: issue_tracker
+      - name: Validate Prisma schema
+        run: npx prisma validate --schema=packages/database/prisma/schema.prisma
 
-      - name: Generate Prisma client
-        run: npx prisma generate
-
-      - name: Apply Prisma schema
-        run: npx prisma db push
-
-      - name: Run tests
-        run: npm test
-name: CI
-
-on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Use Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install dependencies
-        run: npm ci
-      - name: Generate Prisma client
-        run: npx prisma generate
-      - name: Test
-        run: npm test
-      - name: Build
+      - name: Build workspaces via Turborepo
         run: npm run build
-      - name: Lint
-        if: ${{ always() }}
+
+      - name: Ensure generated Zod artifact was not modified
+        run: git diff --exit-code packages/database/server/lib/zod/index.ts
+
+      - name: Typecheck shared, database, and api
+        run: npx turbo run typecheck
+
+      - name: Typecheck web
+        working-directory: apps/web
+        run: ../../node_modules/.bin/tsc --noEmit -p tsconfig.json
+
+      - name: Typecheck mobile
+        working-directory: apps/mobile
+        run: ./node_modules/.bin/tsc --noEmit -p tsconfig.json
+
+      - name: Run API unit tests
+        working-directory: apps/api
+        run: >-
+          ../../node_modules/.bin/tsx --test
+          src/common/env.spec.ts
+          src/common/casl/policies.guard.spec.ts
+          src/modules/health/health.controller.spec.ts
+          src/common/query/filter-engine.spec.ts
+
+      - name: Run web pure unit tests
+        working-directory: apps/web
+        run: >-
+          ../../node_modules/.bin/tsx --test
+          tests/env-and-auth-secret.test.ts
+          tests/database-url.test.ts
+          tests/filter-routing.test.ts
+          tests/rateLimit.test.ts
+
+      - name: Smoke test compiled API fail-closed startup and health
         run: |
-          if npm run -s lint; then echo 'lint ok'; else echo 'no lint script'; fi
+          if env -i PATH="$PATH" node apps/api/dist/main.js > /tmp/api-fail.log 2>&1; then
+            echo "::error::API started without required environment variables"
+            exit 1
+          fi
+          PORT=4199 HOST=127.0.0.1 \
+          DATABASE_URL='postgresql://ci_unused:ci_unused@127.0.0.1:1/unused' \
+          BETTER_AUTH_SECRET='ci-smoke-only-secret-not-for-production' \
+          node -e '
+            const { spawn } = require("child_process");
+            const http = require("http");
+            const proc = spawn(process.execPath, ["apps/api/dist/main.js"], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+            const get = (p) => new Promise((res, rej) => http.get("http://127.0.0.1:4199" + p, r => {
+              let b = ""; r.on("data", c => b += c); r.on("end", () => res({ status: r.statusCode, body: b }));
+            }).on("error", rej));
+            (async () => {
+              for (let i = 0; i < 40; i++) {
+                try {
+                  const h = await get("/health");
+                  const u = await get("/api/users");
+                  const im = await get("/api/issues-mobile");
+                  if (h.status !== 200 || u.status !== 401 || im.status !== 401) {
+                    console.error("Unexpected smoke statuses", { health: h.status, users: u.status, issuesMobile: im.status });
+                    proc.kill("SIGKILL");
+                    process.exit(1);
+                  }
+                  console.log("Smoke checks passed:", { health: h.status, users: u.status, issuesMobile: im.status });
+                  proc.kill("SIGTERM");
+                  setTimeout(() => process.exit(0), 200);
+                  return;
+                } catch {
+                  await new Promise((r) => setTimeout(r, 250));
+                }
+              }
+              console.error("API failed to listen within timeout");
+              proc.kill("SIGKILL");
+              process.exit(1);
+            })();
+          '

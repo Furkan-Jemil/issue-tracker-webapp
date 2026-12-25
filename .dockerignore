@@ -1,0 +1,53 @@
+# VCS & CI
+.git
+.gitignore
+.github
+
+# Dependencies & build artifacts (rebuilt cleanly inside Docker)
+**/node_modules
+**/.next
+**/.turbo
+**/.expo
+**/dist
+**/build
+**/out
+**/coverage
+**/*.tsbuildinfo
+
+# Mobile app source (keep package.json only so npm workspace lockfile matches)
+apps/mobile/*
+!apps/mobile/package.json
+
+# Docs, legacy root artifacts, local uploads
+docs
+api
+public
+**/uploads
+**/public/uploads
+
+# Environment files & secrets (NEVER enter the Docker build context)
+**/.env
+**/.env.*
+**/.env.docker
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx
+
+# Logs, tests, temp & IDE metadata
+**/*.log
+tmp
+temp
+.tmp-*
+test-results
+playwright-report
+.vercel
+.vercelignore
+.idea
+.vscode
+**/.DS_Store
+**/Thumbs.db
+Dockerfile
+docker-compose*.yml
+.dockerignore

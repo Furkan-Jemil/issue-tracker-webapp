@@ -1,24 +1,80 @@
+# Intended images (built from root ./Dockerfile):
+#   - ghcr.io/<owner>/<repo>-web  (target: web, apps/web)
+#   - ghcr.io/<owner>/<repo>-api  (target: api, apps/api)
+#
+# Activation requires:
+#   1. Verified root ./Dockerfile with targets `web` and `api` (Unit 6).
+#   2. Repository variable ENABLE_IMAGE_PUBLISH set to "true".
 name: Publish Docker Images
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
     tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-and-push:
+  preflight:
+    name: Check Docker build prerequisites
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify Dockerfile presence and publish opt-in
+        id: check
+        env:
+          ENABLE_IMAGE_PUBLISH: ${{ vars.ENABLE_IMAGE_PUBLISH }}
+        run: |
+          if [ ! -f "./Dockerfile" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Image publishing skipped: ./Dockerfile does not exist yet (pending Phase 1 Unit 6)."
+          elif [ "$ENABLE_IMAGE_PUBLISH" != "true" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Image publishing skipped: set repository variable ENABLE_IMAGE_PUBLISH=true after verifying Unit 6 Docker targets."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-push:
+    name: Build and push web & api images
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          fetch-tags: true
+          persist-credentials: false
+
+      - name: Resolve image names
+        id: meta
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          IMAGE_BASE="ghcr.io/$(echo "$REPO" | tr '[:upper:]' '[:lower:]')"
+          echo "web_image=${IMAGE_BASE}-web" >> "$GITHUB_OUTPUT"
+          echo "api_image=${IMAGE_BASE}-api" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v2
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -31,21 +87,27 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push web image
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
+          target: web
           push: true
-          tags: ghcr.io/furkan-jemil/issue-tracker-webapp-web:${{ github.sha }},ghcr.io/furkan-jemil/issue-tracker-webapp-web:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: |
+            ${{ steps.meta.outputs.web_image }}:${{ github.sha }}
+            ${{ steps.meta.outputs.web_image }}:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
 
       - name: Build and push api image
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
+          target: api
           push: true
-          tags: ghcr.io/furkan-jemil/issue-tracker-webapp-api:${{ github.sha }},ghcr.io/furkan-jemil/issue-tracker-webapp-api:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: |
+            ${{ steps.meta.outputs.api_image }}:${{ github.sha }}
+            ${{ steps.meta.outputs.api_image }}:latest
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
