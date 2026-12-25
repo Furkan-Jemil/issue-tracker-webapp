@@ -2,19 +2,37 @@
   "name": "@workspace/database",
   "version": "1.0.0",
   "private": true,
-  "main": "./index.ts",
-  "types": "./index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "scripts": {
+    "build": "prisma generate --schema=prisma/schema.prisma && tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
+    "test": "tsx --test scripts/seed.spec.ts",
+    "seed": "tsx scripts/seed-everything.ts",
+    "seed:admin": "tsx scripts/create-admin-user.ts",
     "db:push": "prisma db push",
     "generate": "prisma generate"
   },
   "dependencies": {
     "@prisma/client": "^7.6.0",
     "@prisma/adapter-pg": "^7.6.0",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^17.3.1",
     "pg": "^8.20.0"
   },
   "devDependencies": {
     "prisma": "^7.6.0",
+    "@types/bcryptjs": "^2.4.6",
     "@types/pg": "^8.11.0"
   }
 }

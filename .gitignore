@@ -30,6 +30,7 @@ NESTJS_MASTER_GUIDE.md
 .turbo/
 out/
 build/
+dist/
 
 # misc
 .DS_Store
@@ -57,8 +58,12 @@ playwright-report/
 /PHASE7_MIDDLEWARE_HARDENING.md
 /PHASE9_TESTS_AND_E2E_VERIFICATION.md
 
-# env files (can opt-in for committing if needed)
+# env files (keep example templates tracked; never commit real secrets)
 .env*
+!.env.example
+!.env.docker.example
+!apps/*/.env.example
+!packages/*/.env.example
 
 # vercel
 .vercel
@@ -71,4 +76,5 @@ next-env.d.ts
 /tmp/
 /jira-clickup-uiux-analysis.md
 scripts/
+!packages/database/scripts/
 apps/mobile/eas.json

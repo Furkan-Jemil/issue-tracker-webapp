@@ -5,10 +5,11 @@
   "description": "NestJS backend API — migration target for the Hono server. Single source of truth for /api/*.",
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "start": "tsx src/main.ts",
-    "build": "prisma generate --schema=../../packages/database/prisma/schema.prisma && tsc --noEmit -p tsconfig.build.json",
-    "start:prod": "tsx src/main.ts",
+    "start": "node dist/main.js",
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main.js",
     "typecheck": "tsc --noEmit",
+    "clean": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"",
     "postinstall": "prisma generate --schema=../../packages/database/prisma/schema.prisma"
   },
   "dependencies": {
@@ -26,7 +27,7 @@
     "@workspace/shared": "*"
   },
   "devDependencies": {
-    "@types/express": "^5.0.0",
+    "@types/express": "^4.17.21",
     "@types/node": "25.5.0",
     "typescript": "^5.9.3",
     "tsx": "^4.21.0",
